@@ -27,6 +27,10 @@ written and tested with [PrismNet](https://github.com/lainejones/PrismNet).
   when the stack offers them (PrismNet 0.6.3 and newer), a received frame goes
   from the card straight into the stack's buffer and a sent one straight from
   it, without a copy in between. Otherwise the usual copy functions are used.
+- **Checksum while reading** (1.3): for a stack that asks for it (PrismNet does,
+  with a tag of its own), the driver adds up each frame's Internet checksum in
+  the same loop that reads it from the card, and the stack skips its own pass
+  over the data. Other stacks see no difference.
 - **Frames nobody asked for are not read** off the card at all.
 - **Leaves the card clean:** on the last close the chip is reset to its
   power-on state, so another driver can take over without a reboot.
@@ -58,12 +62,12 @@ In the `Tools` drawer of the package:
 
 - `xsstat` prints the driver's internal counters (interrupts, overruns,
   missed transmit completions, queue lengths, frames moved through direct
-  buffers) while it runs.
+  buffers, frames summed for the stack) while it runs.
 - `xsflush` removes `xsurfnet.device` from memory when nothing has it open, so
   the next open loads the file again (for updating without a reboot).
 
 The source also has diagnostics that reset the chip (`xsprobe`, `xsword`,
-`xsbus`); run those only while no driver uses the card.
+`xsbus`, `xssum`); run those only while no driver uses the card.
 
 ## Settings
 
@@ -86,6 +90,12 @@ On that machine the 68030 is the limit: it is fully busy during a download. A
 full frame costs about 0.55 ms just to read from the card, and the TCP/IP stack
 about as much again. 1.2 gains by dropping the task switch per frame (about
 1,700 a second during a download with 1.1, about 300 with 1.2).
+
+1.3 with a PrismNet that takes the driver's checksum (measured 2026-12-29, same
+A2000, both built from their development branches): reading a 1,460-byte frame
+from the card takes 525 us, reading and summing it 533 us, and the pass over
+the data that the stack no longer makes took 84 us (`xssum`). Downloads went
+from 918 to 935 KB/s (medians of 24 each).
 
 The card itself moves about 2.7 MB/s through 16-bit transfers on that machine
 (`xsbus`), well above the 10 Mbit wire (about 1.2 MB/s), so the network rather

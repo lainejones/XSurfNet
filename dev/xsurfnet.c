@@ -44,6 +44,8 @@ extern const char xs_devname[], xs_idstring[];
 extern void xs_intstub(void);
 extern ULONG xs_callcopy(APTR func, APTR to, APTR from, ULONG len);
 extern ULONG xs_calldma(APTR func, APTR cookie);
+extern void xs_callsum(APTR func, APTR cookie, ULONG sum, ULONG len);
+extern ULONG xs_readsum(volatile ULONG *port, UBYTE *buf, ULONG len, ULONG sum);
 
 /* ---- hardware ---------------------------------------------------------- */
 
@@ -128,6 +130,7 @@ struct Opener {
     struct MinList readq;
     APTR copyto, copyfrom;
     APTR dmato, dmafrom;            /* SANA-II R3 direct buffers, may be NULL */
+    APTR rxsum;                     /* S2_PN_RxSum: takes the sum of a direct read, may be NULL */
     struct Hook *filter;
 };
 
@@ -155,7 +158,7 @@ static UWORD txnext_len;
 static struct McEntry mc[MAX_MC];
 static UBYTE mar[8];
 static struct Sana2DeviceStats stats;
-static ULONG n_ints, n_wakes, n_rxdrain, n_ovw, n_txmiss, n_corrupt, n_rxdma, n_txdma, n_rxskip;   /* S2_GETSPECIALSTATS */
+static ULONG n_ints, n_wakes, n_rxdrain, n_ovw, n_txmiss, n_corrupt, n_rxdma, n_txdma, n_rxskip, n_rxsum;   /* S2_GETSPECIALSTATS */
 static UBYTE txbuf[ETH_MAX + 2] __attribute__((aligned(4)));
 static UBYTE rxbuf[ETH_MAX + 6] __attribute__((aligned(4)));
 
@@ -589,6 +592,32 @@ static void ring_read(UWORD fa, UWORD off, UBYTE *dst, UWORD n)
     }
 }
 
+/* The same, and the Internet checksum of what was read, taken in the same
+ * pass (dev/readsum.S). On an A2000 with a 68030 the sum adds 8 us to the
+ * 525 us a full frame takes to read; a pass over the buffer afterwards, which
+ * is what the stack does without it, takes 84 us (tools/xssum). */
+static UWORD ring_read_sum(UWORD fa, UWORD off, UBYTE *dst, UWORD n)
+{
+    ULONG a = (ULONG)fa + off, s;
+    UWORD first;
+    if (a >= ((ULONG)RX_STOP << 8)) a -= (ULONG)(RX_STOP - RX_START) << 8;
+    first = ((ULONG)RX_STOP << 8) - a;
+    if (n > first) {                /* first is even, so the sum carries on */
+        rdma_setup(a, first, CR_RREAD);
+        s = xs_readsum((volatile ULONG *)dataw, dst, first, 0);
+        rdma_wait();
+        rdma_setup(RX_START << 8, (n - first + 1) & ~1, CR_RREAD);
+        s = xs_readsum((volatile ULONG *)dataw, dst + first, n - first, s);
+    } else {
+        rdma_setup(a, (n + 1) & ~1, CR_RREAD);
+        s = xs_readsum((volatile ULONG *)dataw, dst, n, 0);
+    }
+    rdma_wait();
+    s = (s >> 16) + (s & 0xFFFF);
+    s = (s >> 16) + (s & 0xFFFF);
+    return s;
+}
+
 static void fill_req(struct IOSana2Req *ior, const UBYTE *eth, UWORD len, UWORD type, int bc, int mcast)
 {
     int i;
@@ -664,6 +693,11 @@ static void receive(UWORD fa, const UBYTE *eth, UWORD len)
             if (ior->ios2_Req.io_Flags & SANA2IOF_RAW) {
                 for (i = 0; i < ETH_HDR; i++) p[i] = eth[i];
                 ring_read(fa, ETH_HDR, p + ETH_HDR, len - ETH_HDR);
+            } else if (who[0]->rxsum) {
+                /* the stack takes the sum of the packet data from us */
+                UWORD s = ring_read_sum(fa, ETH_HDR, p, len - ETH_HDR);
+                n_rxsum++;
+                xs_callsum(who[0]->rxsum, ior->ios2_Data, s, len - ETH_HDR);
             } else {
                 ring_read(fa, ETH_HDR, p, len - ETH_HDR);
             }
@@ -1189,6 +1223,7 @@ void xs_open(REG(a1, struct IOSana2Req *ior), REG(d0, ULONG unitnum), REG(d1, UL
     o->copyfrom = (APTR)GetTagData(S2_CopyFromBuff, 0, (struct TagItem *)ior->ios2_BufferManagement);
     o->dmato = (APTR)GetTagData(S2_DMACopyToBuff32, 0, (struct TagItem *)ior->ios2_BufferManagement);
     o->dmafrom = (APTR)GetTagData(S2_DMACopyFromBuff32, 0, (struct TagItem *)ior->ios2_BufferManagement);
+    o->rxsum = (APTR)GetTagData(S2_PN_RxSum, 0, (struct TagItem *)ior->ios2_BufferManagement);
     o->filter = (struct Hook *)GetTagData(S2_PacketFilter, 0, (struct TagItem *)ior->ios2_BufferManagement);
     Disable();
     AddTail((struct List *)&openers, (struct Node *)o);
@@ -1329,7 +1364,7 @@ void xs_beginio(REG(a1, struct IOSana2Req *ior), REG(a6, struct Device *dev))
             /* driver internals, for xsstat: type 0x58530000 + n, Count = value */
             struct Sana2SpecialStatHeader *h = (struct Sana2SpecialStatHeader *)ior->ios2_StatData;
             ULONG *rec = (ULONG *)(h + 1);
-            ULONG v[15];
+            ULONG v[16];
             int k, nq = 0;
             struct Node *nd;
             struct Opener *o;
@@ -1341,9 +1376,9 @@ void xs_beginio(REG(a1, struct IOSana2Req *ior), REG(a6, struct Device *dev))
             v[10] = nq;
             for (k = 0, nd = (struct Node *)cmdq.mlh_Head; nd->ln_Succ; nd = nd->ln_Succ) k++;
             v[11] = k;
-            v[12] = n_rxdma; v[13] = n_txdma; v[14] = n_rxskip;
+            v[12] = n_rxdma; v[13] = n_txdma; v[14] = n_rxskip; v[15] = n_rxsum;
             Enable();
-            for (k = 0; k < 15 && k < (int)h->RecordCountMax; k++) {
+            for (k = 0; k < 16 && k < (int)h->RecordCountMax; k++) {
                 rec[k * 3] = 0x58530000 + k;
                 rec[k * 3 + 1] = v[k];
                 rec[k * 3 + 2] = 0;
@@ -1418,7 +1453,7 @@ struct Device *xs_init(REG(d0, BPTR seg))
     dev->dd_Library.lib_Node.ln_Name = (char *)xs_devname;
     dev->dd_Library.lib_Flags = LIBF_SUMUSED | LIBF_CHANGED;
     dev->dd_Library.lib_Version = 1;
-    dev->dd_Library.lib_Revision = 2;
+    dev->dd_Library.lib_Revision = 3;
     dev->dd_Library.lib_IdString = (APTR)xs_idstring;
     xsdev = dev;
     AddDevice(dev);

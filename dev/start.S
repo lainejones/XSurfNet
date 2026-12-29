@@ -35,9 +35,9 @@ _xs_devname:
 
     .globl  _xs_idstring
 _xs_idstring:
-    .ascii  "xsurfnet.device 1.2 (20.10.2026)"
+    .ascii  "xsurfnet.device 1.3 (29.12.2026)"
     .byte   13,10,0
-    .ascii  "$VER: xsurfnet.device 1.2 (20.10.2026) X-Surf SANA-II driver"
+    .ascii  "$VER: xsurfnet.device 1.3 (29.12.2026) X-Surf SANA-II driver"
     .byte   0
     .even
 
@@ -77,6 +77,19 @@ _xs_calldma:
     movem.l d2-d7/a2-a6,-(sp)
     move.l  48(sp),a2
     move.l  52(sp),a0
+    jsr     (a2)
+    movem.l (sp)+,d2-d7/a2-a6
+    rts
+
+| void xs_callsum(func, cookie, sum, len): the stack's S2_PN_RxSum function
+| (a0 = cookie, d0 = sum, d1 = length).
+    .globl  _xs_callsum
+_xs_callsum:
+    movem.l d2-d7/a2-a6,-(sp)
+    move.l  48(sp),a2
+    move.l  52(sp),a0
+    move.l  56(sp),d0
+    move.l  60(sp),d1
     jsr     (a2)
     movem.l (sp)+,d2-d7/a2-a6
     rts

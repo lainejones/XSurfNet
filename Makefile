@@ -4,11 +4,15 @@ CC      = m68k-amigaos-gcc
 CFLAGS  = -m68000 -Os -noixemul -Wall -Wno-pointer-sign -fomit-frame-pointer
 OUT     = out
 
-all: $(OUT)/xsprobe $(OUT)/xsurfnet.device $(OUT)/intlist $(OUT)/xsword $(OUT)/xsflush $(OUT)/xsstat $(OUT)/xsbus
+all: $(OUT)/xsprobe $(OUT)/xsurfnet.device $(OUT)/intlist $(OUT)/xsword $(OUT)/xsflush $(OUT)/xsstat $(OUT)/xsbus $(OUT)/xssum
 
 $(OUT)/xsbus: tools/xsbus.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -s -o $@ $<
+
+$(OUT)/xssum: tools/xssum.c tools/xssum_a.S dev/readsum.S
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -s -o $@ $^
 
 $(OUT)/xsstat: tools/xsstat.c include/sana2.h
 	@mkdir -p $(OUT)
@@ -26,9 +30,9 @@ $(OUT)/intlist: tools/intlist.c
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -s -o $@ $<
 
-$(OUT)/xsurfnet.device: dev/start.S dev/xsurfnet.c include/sana2.h
+$(OUT)/xsurfnet.device: dev/start.S dev/xsurfnet.c dev/readsum.S include/sana2.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -ffreestanding -fno-builtin -Iinclude -nostartfiles -nostdlib -s -o $@ dev/start.S dev/xsurfnet.c -lgcc
+	$(CC) $(CFLAGS) -ffreestanding -fno-builtin -Iinclude -nostartfiles -nostdlib -s -o $@ dev/start.S dev/xsurfnet.c dev/readsum.S -lgcc
 
 $(OUT)/xsprobe: tools/xsprobe.c
 	@mkdir -p $(OUT)
