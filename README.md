@@ -92,7 +92,8 @@ about as much again. 1.2 gains by dropping the task switch per frame (about
 1,700 a second during a download with 1.1, about 300 with 1.2).
 
 1.3 with a PrismNet that takes the driver's checksum (measured 2026-12-29, same
-A2000, both built from their development branches): reading a 1,460-byte frame
+A2000; that PrismNet is the development version after 1.0.27, not yet in a
+PrismNet release): reading a 1,460-byte frame
 from the card takes 525 us, reading and summing it 533 us, and the pass over
 the data that the stack no longer makes took 84 us (`xssum`). Downloads went
 from 918 to 935 KB/s (medians of 24 each).
